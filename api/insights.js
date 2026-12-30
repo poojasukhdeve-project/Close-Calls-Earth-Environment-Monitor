@@ -2,15 +2,14 @@
 import { startTrace } from '../lib/trace.js';
 import { checkRateLimit } from '../lib/rate-limit.js';
 
-const sleep = (ms) =>
-  new Promise((resolve) => setTimeout(resolve, ms));
-
 const REQUESTS_PER_MINUTE = 5;
+const GEMINI_TIMEOUT_MS = 25000;
 
 export async function POST(request) {
   const trace = startTrace(request);
 
   try {
+    // 1. Check rate limit
     const rateLimit = checkRateLimit(
       request,
       'insights',
@@ -32,24 +31,30 @@ export async function POST(request) {
       );
     }
 
-    // 1. Check API key.
+    // 2. Check Gemini API key
     const apiKey = process.env.GEMINI_KEY;
 
     if (!apiKey) {
       return trace.send(
-        { success: false, error: 'Gemini API key is missing.' },
+        {
+          success: false,
+          error: 'Gemini API key is missing.'
+        },
         { status: 500 }
       );
     }
 
-    // 2. Read dashboard data.
+    // 3. Read dashboard data
     let body;
 
     try {
       body = await request.json();
     } catch {
       return trace.send(
-        { success: false, error: 'Invalid JSON request body.' },
+        {
+          success: false,
+          error: 'Invalid JSON request body.'
+        },
         { status: 400 }
       );
     }
@@ -72,65 +77,63 @@ export async function POST(request) {
       asteroids.length > 30
     ) {
       return trace.send(
-        { success: false, error: 'Invalid dashboard data.' },
+        {
+          success: false,
+          error: 'Invalid dashboard data.'
+        },
         { status: 400 }
       );
     }
 
-    // 3. Prepare dashboard information.
+    // 4. Prepare dashboard information
     const projectData = {
       weather,
       airQuality,
       asteroids
     };
 
-    // 4. Create concise, structured AI prompt.
+    // 5. Create a shorter AI prompt
     const prompt = `
 You are the environmental and space science assistant
 for the Close Calls dashboard.
 
-Analyze the supplied real dashboard data and produce
-a complete daily report.
+Analyze the supplied real dashboard data.
 
 Use EXACTLY these four headings:
 
 1. AIR QUALITY
-Explain the AQI, its category, the main pollutant,
-and practical precautions.
+Explain the AQI, category, main pollutant and
+one or two practical precautions.
 
 2. WEATHER CONDITIONS
-Explain temperature, weather condition, humidity,
-wind speed, and their possible everyday effects.
+Summarize temperature, condition, humidity and wind.
 
 3. NEAR-EARTH ASTEROIDS
 State the number of asteroids listed.
 Identify the closest asteroid using its supplied miss distance.
-Explain its estimated diameter, velocity and distance.
+Mention its diameter and velocity when available.
 Clarify that a close approach does not automatically
 mean a collision.
 
 4. DAILY ENVIRONMENTAL SUMMARY
-Summarize the weather and air quality.
-Give three practical recommendations.
+Summarize the day's conditions and give three
+practical recommendations.
 
 WRITING RULES:
-- Target approximately 300–400 words.
-- Write 3–4 meaningful sentences per section.
+- Target approximately 150–200 words.
 - Complete all four sections.
 - Use clear, professional and simple language.
+- Only use supplied dashboard data.
 - Do not invent missing measurements.
-- Only use the supplied dashboard data.
-- Do not make unsupported medical or collision-risk claims.
-- Clearly identify unavailable information.
-- Avoid unnecessary repetition.
-- Do not output markdown table syntax.
+- Avoid unsupported medical or collision-risk claims.
+- Do not repeat information unnecessarily.
 - End with a complete sentence.
 
 DASHBOARD DATA:
 ${JSON.stringify(projectData)}
 `;
 
-    // 5. Gemini API configuration.
+    // 6. Configure Gemini
     const model = 'gemini-3.8-flash';
 
     const url =
@@ -145,17 +148,15 @@ ${JSON.stringify(projectData)}
       ],
       generationConfig: {
         temperature: 0.3,
-        maxOutputTokens: 4096
+        maxOutputTokens: 1200
       }
     };
 
-    // 6. Call Gemini with limited retries.
-    const maxAttempts = 2;
-
+    // 7. Call Gemini with a 25-second timeout
     let response;
     let data = {};
 
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
       response = await trace.fetch(url, {
         method: 'POST',
         api: 'Gemini',
@@ -163,45 +164,49 @@ ${JSON.stringify(projectData)}
           'Content-Type': 'application/json',
           'x-goog-api-key': apiKey
         },
-        body: JSON.stringify(requestBody)
+        body: JSON.stringify(requestBody),
+        signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS)
       });
+    } catch (error) {
+      if (
+        error.name === 'TimeoutError' ||
+        error.name === 'AbortError'
+      ) {
+        console.error('Gemini request timed out.');
 
-      try {
-        data = await response.json();
-      } catch {
-        data = {};
+        return trace.send(
+          {
+            success: false,
+            error: 'Gemini took too long to respond. Please try again.'
+          },
+          { status: 504 }
+        );
       }
 
-      if (response.ok) break;
-
-      const status = response.status;
-
-      // Do not retry quota or authentication errors.
-      const retryable = [500, 502, 503, 504].includes(status);
-
-      if (!retryable || attempt === maxAttempts - 1) {
-        break;
-      }
-
-      const delay = 1000 * (2 ** attempt);
-
-      console.log(
-        `Gemini returned ${status}. Retrying in ${delay} ms.`
-      );
-
-      await sleep(delay);
+      throw error;
     }
 
-    // 7. Handle API errors.
+    // 8. Read Gemini response
+    try {
+      data = await response.json();
+    } catch {
+      data = {};
+    }
+
+    // 9. Handle Gemini API errors
     if (!response.ok) {
       const apiError = data.error || {};
 
-      console.error('Gemini API error:', apiError);
+      console.error('Gemini API error:', {
+        status: response.status,
+        message: apiError.message || 'Unknown Gemini error'
+      });
 
       return trace.send(
         {
           success: false,
-          error: apiError.message ||
+          error:
+            apiError.message ||
             'Gemini is temporarily unavailable.',
           status: response.status,
           retryable: [500, 502, 503, 504].includes(
@@ -212,7 +217,7 @@ ${JSON.stringify(projectData)}
       );
     }
 
-    // 8. Extract generated response.
+    // 10. Extract generated insight
     const candidate = data.candidates?.[0];
 
     const insight = candidate?.content?.parts
@@ -231,7 +236,7 @@ ${JSON.stringify(projectData)}
       );
     }
 
-    // 9. Check completion status.
+    // 11. Check completion status
     const finishReason = candidate.finishReason || null;
     const truncated = finishReason === 'MAX_TOKENS';
 
@@ -242,7 +247,7 @@ ${JSON.stringify(projectData)}
       usage: data.usageMetadata || null
     });
 
-    // 10. Return report.
+    // 12. Return generated report
     return trace.send({
       success: true,
       insight,
