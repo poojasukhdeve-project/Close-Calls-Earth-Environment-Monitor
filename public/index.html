@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Close Calls</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;800&family=Instrument+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="style.css">
+  <!-- The Request Inspector loads first, so it sees every request the page makes. -->
+  <script src="inspector.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Close Calls</h1>
+      <label class="day">Asteroids passing Earth on <input type="date" id="day" min="1900-01-01" max="2199-12-31"></label>
+    </header>
+    <p id="summary" class="summary">Loading…</p>
+    <figure class="sky" id="sky" aria-hidden="true"></figure>
+    <ol id="list"></ol>
+    <footer>Data from NASA’s Near Earth Object Web Service. One lunar distance is how far the Moon is from Earth, about 384,400 km. The chart spreads asteroids around Earth so you can see them all; only their distance is real.</footer>
+  </main>
+  <script src="sky.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

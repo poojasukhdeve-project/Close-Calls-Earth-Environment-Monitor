@@ -1,0 +1,11 @@
+{
+  "name": "my-api-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node dev.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
